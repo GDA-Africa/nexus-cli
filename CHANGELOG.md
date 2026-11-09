@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.4] - 2026-11-09
+
+**NEXUS 2.0.4: Autonomous Hardening, Headless-Safe Scaffolding, 23 MCP Brain Tools, and Verification Coverage Tiers.**
+
+This release hardens the CLI and MCP brain surface based on findings from multi-agent autonomous build sessions:
+
+### 🛡️ Headless-Safe Scaffolding & Workspace Root Isolation
+
+- **Headless `--yes` Mode**: Added `-y, --yes` and automatic `!process.stdin.isTTY` detection to `nexus init` and `nexus adopt` so autonomous agents and CI pipelines never hang on interactive prompts.
+- **Empty-Directory Adoption**: `nexus adopt --yes` and `nexus init --adopt` now gracefully initialize the `.nexus/` brain in empty directories using sensible generic defaults instead of failing when no source files exist yet.
+- **Workspace Boundary Protection**: Added `GetNexusDirOptions` (`stopAtDir`, `stopAtGitRoot`) to `getNexusDir` and `resolveBrainContext` so upward `.nexus/` searches never escape a newly created project into an ancestor directory.
+
+### 🔌 Expanded MCP Brain Lifecycle Surface (23 Tools)
+
+- **Full Plan Lifecycle over MCP**: Added `nexus_plan_create`, `nexus_plan_start`, `nexus_plan_done`, and `nexus_plan_record_alignment` to the MCP server (expanding the brain surface from 19 to 23 schema-validated tools).
+- **Active-Plan Fallback**: `nexus_plan_tick` and `nexus_plan_note` now automatically fall back to the active plan when `id` is omitted or references a non-existent slug, eliminating early-turn "plan not found" errors.
+- **Skill Alias Normalization**: Added `SKILL_ALIASES` (`grill` → `grilling`) across `nexus_get_skill` and `nexus_plan_record_alignment`.
+- **Multi-Framework Harness Skill Mounting**: `nexus harness` now mounts all framework skill directories from `@nexus-framework/skills` into the harness skill loader.
+
+### ✅ Provable Done Verification Coverage Tiers
+
+- **Explicit Verification Tiers**: Extended `VerifyEvidenceBlock` with `verified_tiers` (`typecheck`, `lint`, `unit-test`, `build`, `runtime-smoke`, `ui-render`) and `not_verified` arrays so closing reports clearly distinguish what was verified from what was not executed.
+
 ## [2.0.3] - 2026-10-08
 
 **NEXUS 2.0.3: Terminal Agent Driver Alignment and Interactive Task Execution.**
