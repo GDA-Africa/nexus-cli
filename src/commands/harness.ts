@@ -78,6 +78,8 @@ export function renderNexusBanner(info: {
   mode: 'web' | 'tui' | 'desktop' | 'headless';
   task?: string;
   port?: number | string;
+  skillPackCount?: number;
+  harnessVersion?: string | null;
 }): string {
   const art = [
     chalk.cyan('  _   _ _______  ___   _ ____  '),
@@ -87,7 +89,12 @@ export function renderNexusBanner(info: {
     chalk.cyan(' |_| \\_|_____/_/\\_\\\\___/|____/ '),
   ].join('\n');
 
-  const title = chalk.bold.white('NEXUS HARNESS') + ' — ' + chalk.dim('AI-Native Project Partner');
+  const versionBadge = info.harnessVersion ? chalk.dim(` v${info.harnessVersion}`) : '';
+  const title =
+    chalk.bold.white('NEXUS HARNESS') +
+    versionBadge +
+    ' — ' +
+    chalk.dim('AI-Native Execution Harness & Project Brain Cockpit');
   const modeText =
     info.mode === 'web'
       ? chalk.bold(`Web UI (http://localhost:${info.port})`)
@@ -97,17 +104,49 @@ export function renderNexusBanner(info: {
           ? chalk.bold.yellow('Autonomous Headless Agent')
           : chalk.bold('Interactive Terminal Agent');
 
+  const skillSummary =
+    typeof info.skillPackCount === 'number' && info.skillPackCount > 0
+      ? `${info.skillPackCount} skill pack(s) mounted`
+      : 'SKILL_SPEC v2 ready';
+
   const details = [
-    `${chalk.cyan('⚡ Project:')}    ${chalk.bold(info.projectName)} (${chalk.dim(info.projectRoot)})`,
-    `${chalk.cyan('📋 Active Plan:')} ${info.activePlan ? chalk.bold.green(info.activePlan) : chalk.dim('No active plan')}`,
-    `${chalk.cyan('🚀 Mode:')}        ${modeText}`,
+    `${chalk.cyan('⚡ Project:')}      ${chalk.bold(info.projectName)} (${chalk.dim(info.projectRoot)})`,
+    `${chalk.cyan('📋 Active Plan:')}   ${info.activePlan ? chalk.bold.green(info.activePlan) : chalk.dim('No active plan (run `nexus plan new "<title>"`)')}`,
+    `${chalk.cyan('🚀 Mode:')}          ${modeText}`,
+    `${chalk.cyan('🧠 Brain Link:')}    ${chalk.green('23 MCP tools in-process')} ${chalk.dim('·')} ${chalk.green('Ambient Context')} ${chalk.dim('·')} ${chalk.dim(skillSummary)}`,
+    `${chalk.cyan('🛡️  Runtime:')}       ${chalk.dim('Child-quiescent rounds · Live subagent telemetry · HTTP 402 credit clamp')}`,
   ];
 
   if (info.task) {
-    details.push(`${chalk.cyan('🎯 Task:')}        ${chalk.bold.white(info.task)}`);
+    details.push(`${chalk.cyan('🎯 Task:')}          ${chalk.bold.white(info.task)}`);
   }
 
-  return `\n${art}\n  ${title}\n\n${details.join('\n')}\n`;
+  const quickGuide =
+    info.mode === 'web'
+      ? [
+          chalk.bold('Cockpit Features & Quick Controls:'),
+          `  ${chalk.cyan('•')} ${chalk.bold('Web Cockpit:')}      Grounding Inspector · Subagent Tree · Live Diffs · Terminal`,
+          `  ${chalk.cyan('•')} ${chalk.bold('CLI Companion:')}    ${chalk.cyan('nexus plan list')} ${chalk.dim('·')} ${chalk.cyan('nexus doctor')} ${chalk.dim('·')} ${chalk.cyan('nexus plan verify')}`,
+          `  ${chalk.cyan('•')} ${chalk.bold('Terminal Agent:')}   ${chalk.cyan('nexus agent "<task>"')} ${chalk.dim('(run tasks headlessly from CLI)')}`,
+          `  ${chalk.cyan('•')} ${chalk.bold('Server Controls:')}  Press ${chalk.yellow('Ctrl+C')} to stop · Pass ${chalk.dim('--port <n>')} or ${chalk.dim('--no-open')} to customize`,
+        ]
+      : info.mode === 'desktop'
+        ? [
+            chalk.bold('Desktop Cockpit & Quick Controls:'),
+            `  ${chalk.cyan('•')} ${chalk.bold('Native Runtime:')}   Full Cordis plugin tree · In-process NEXUS Brain · Multi-agent orchestration`,
+            `  ${chalk.cyan('•')} ${chalk.bold('CLI Companion:')}    ${chalk.cyan('nexus plan list')} ${chalk.dim('·')} ${chalk.cyan('nexus doctor')} ${chalk.dim('·')} ${chalk.cyan('nexus wake')}`,
+          ]
+        : [
+            chalk.bold('Autonomous Agent Stream & Quick Controls:'),
+            `  ${chalk.cyan('•')} ${chalk.bold('Live Telemetry:')}   Provider reasoning streams to ${chalk.dim('stderr')} · Final verified output on ${chalk.dim('stdout')}`,
+            `  ${chalk.cyan('•')} ${chalk.bold('Brain Tools:')}      Agent has direct in-process access to all 23 NEXUS Brain & Plan tools`,
+            `  ${chalk.cyan('•')} ${chalk.bold('Switch to Web:')}    Run ${chalk.cyan('nexus harness')} to inspect this session in the Web GUI`,
+            `  ${chalk.cyan('•')} ${chalk.bold('Controls:')}         Press ${chalk.yellow('Ctrl+C')} to interrupt safely`,
+          ];
+
+  const dividerLine = chalk.dim('  ' + '─'.repeat(74));
+
+  return `\n${art}\n  ${title}\n\n${details.map((d) => `  ${d}`).join('\n')}\n${dividerLine}\n${quickGuide.map((q) => `  ${q}`).join('\n')}\n`;
 }
 
 export function harnessCommand(): Command {
@@ -233,17 +272,6 @@ export async function runHarnessLauncher(options: HarnessLauncherCliOptions = {}
 
   const port = options.port ?? '3080';
 
-  console.log(
-    renderNexusBanner({
-      projectName,
-      projectRoot,
-      activePlan,
-      mode,
-      task: options.task,
-      port,
-    }),
-  );
-
   // Collect project skills and verified skills for harness access
   const skillDirs: string[] = [];
   const projectSkillRoots = [
@@ -269,6 +297,18 @@ export async function runHarnessLauncher(options: HarnessLauncherCliOptions = {}
   } catch {
     // verified skills package optional
   }
+
+  console.log(
+    renderNexusBanner({
+      projectName,
+      projectRoot,
+      activePlan,
+      mode,
+      task: options.task,
+      port,
+      skillPackCount: skillDirs.length,
+    }),
+  );
 
   // Generate / update dynamic patch file for nexus-brain-context, tool-nexus-brain, and skill-filesystem
   const stateDir = path.join(nexusDir, 'state');
@@ -386,6 +426,18 @@ export async function runHarnessLauncher(options: HarnessLauncherCliOptions = {}
   if (options.runner) {
     await options.runner(command, args, { cwd: projectRoot, env });
     return;
+  }
+
+  if (mode === 'web') {
+    logger.nexus(
+      `Starting NEXUS Harness Web Server on ${chalk.cyan(`http://localhost:${port}`)} ${chalk.dim('(waiting for Cordis runtime settlement...)')}`,
+    );
+  } else if (mode === 'desktop') {
+    logger.nexus(`Launching NEXUS Harness Desktop Application for ${chalk.bold(projectName)}...`);
+  } else {
+    logger.nexus(
+      `Running NEXUS Autonomous Agent ${task ? `on task: ${chalk.bold.white(`"${task}"`)}` : ''} ${chalk.dim('(streaming live reasoning to stderr...)')}`,
+    );
   }
 
   try {

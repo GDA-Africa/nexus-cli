@@ -130,6 +130,14 @@ export async function checkForHarnessUpdate(
   }
 }
 
+export const HARNESS_RELEASE_HIGHLIGHTS: string[] = [
+  'Child-quiescent goal round driver — zero wasted rounds while subagents build',
+  '23 in-process NEXUS Brain tools + ambient turn-start context injection',
+  'Live subagent progress telemetry (`callsMade`, `lastToolName`, `idleMs`)',
+  'Automatic HTTP 402 credit clamping + model fallback chain (`fallbackModels`)',
+  'SKILL_SPEC v2 frontmatter support + strict workspace boundary protection',
+];
+
 /**
  * Interactively ask the user if they want to download the harness update before opening.
  * In non-interactive environments, logs a notice and returns false.
@@ -142,10 +150,22 @@ export async function promptHarnessUpdate(info: HarnessUpdateInfo): Promise<bool
   }
 
   const banner = [
-    chalk.bold.cyan('📦 Nexus Harness update available!'),
+    chalk.bold.cyan(
+      info.current
+        ? '📦 NEXUS Harness Update Available!'
+        : '🚀 Install NEXUS Harness Runtime',
+    ),
     '',
-    `  ${chalk.dim('Current:')}  ${info.current ? `v${info.current}` : chalk.yellow('Not installed')}`,
+    `  ${chalk.dim('Current:')}  ${info.current ? `v${info.current}` : chalk.yellow('Not installed locally/globally')}`,
     `  ${chalk.green.bold('Latest:')}   v${info.latest}`,
+    '',
+    `  ${chalk.bold('Included in NEXUS Harness v' + info.latest + ':')}`,
+    ...HARNESS_RELEASE_HIGHLIGHTS.map((item) => `    ${chalk.cyan('•')} ${item}`),
+    '',
+    `  ${chalk.bold('Quick Launch Modes:')}`,
+    `    ${chalk.cyan('nexus harness')}            ${chalk.dim('# Web IDE & Agent Cockpit (http://localhost:3080)')}`,
+    `    ${chalk.cyan('nexus agent "<task>"')}     ${chalk.dim('# Autonomous headless / terminal agent')}`,
+    `    ${chalk.cyan('nexus harness --desktop')}  ${chalk.dim('# Native Desktop application')}`,
     '',
     chalk.dim(`Install command: ${info.installCmd}`),
   ].join('\n');

@@ -14,11 +14,11 @@ import boxen from 'boxen';
 import chalk from 'chalk';
 
 import { logger } from '../utils/logger.js';
-import { checkForUpdate } from '../utils/update-check.js';
+import { checkForUpdate, getReleaseHighlights } from '../utils/update-check.js';
 import { version as currentVersion } from '../version.js';
 
 export async function updateCommand(): Promise<void> {
-  logger.nexus('Checking for updates …');
+  logger.nexus('Checking npm registry for NEXUS CLI updates …');
   logger.newline();
 
   const info = await checkForUpdate(8000); // give a generous timeout for explicit update command
@@ -36,21 +36,47 @@ export async function updateCommand(): Promise<void> {
   // ── Already up to date ───────────────────────────────────────
   if (!info.hasUpdate) {
     logger.success(`You are already on the latest version: v${info.current}`);
-    logger.newline();
+    const activeHighlights = getReleaseHighlights(info.current);
+    const statusCard = [
+      `${chalk.bold.green('✔ NEXUS CLI is up to date')}  ${chalk.dim(`(v${info.current})`)}`,
+      '',
+      chalk.bold(`Active Capabilities in v${info.current}:`),
+      ...activeHighlights.map((item) => `  ${chalk.cyan('•')} ${item}`),
+      '',
+      chalk.bold('Quick Start Commands:'),
+      `  ${chalk.cyan('nexus harness')}                 ${chalk.dim('# Launch Web IDE & Agent Cockpit (http://localhost:3080)')}`,
+      `  ${chalk.cyan('nexus agent "<task>"')}          ${chalk.dim('# Run an autonomous task in your terminal')}`,
+      `  ${chalk.cyan('nexus init <name> --yes')}       ${chalk.dim('# Scaffold a project non-interactively')}`,
+      `  ${chalk.cyan('nexus plan verify <id>')}        ${chalk.dim('# Run Provable Done verification & coverage tiers')}`,
+      `  ${chalk.cyan('nexus upgrade')}                 ${chalk.dim('# Sync .nexus/ brain & MCP config in current project')}`,
+      `  ${chalk.cyan('nexus doctor')}                  ${chalk.dim('# Run 16 project brain health checks')}`,
+    ].join('\n');
+
+    console.log(
+      boxen(statusCard, {
+        padding: 1,
+        margin: { top: 1, bottom: 1, left: 0, right: 0 },
+        borderStyle: 'round',
+        borderColor: 'green',
+      }),
+    );
     return;
   }
 
   // ── Update available ─────────────────────────────────────────
+  const releaseHighlights = info.highlights ?? getReleaseHighlights(info.latest);
   const banner = [
-    chalk.bold.cyan('📦 Update available!'),
+    chalk.bold.cyan('📦 NEXUS CLI Update Available!'),
     '',
-    `  ${chalk.dim('Current:')}  v${info.current}`,
-    `  ${chalk.green.bold('Latest:')}   v${info.latest}`,
+    `  ${chalk.dim('Installed:')}  v${info.current}`,
+    `  ${chalk.green.bold('Latest:')}     v${info.latest}`,
     '',
-    `  ${chalk.bold("What's new:")}`,
+    `  ${chalk.bold("What's new in v" + info.latest + ':')}`,
     `  ${info.headline}`,
     '',
-    chalk.dim('Installing now …'),
+    ...releaseHighlights.map((item) => `  ${chalk.cyan('•')} ${item}`),
+    '',
+    chalk.dim('Installing update now …'),
   ].join('\n');
 
   console.log(
@@ -71,8 +97,25 @@ export async function updateCommand(): Promise<void> {
 
     logger.newline();
     logger.success(`NEXUS CLI updated to v${info.latest} ✨`);
-    logger.info("You're now running the latest version — restart your terminal if needed.");
-    logger.newline();
+
+    const postUpdateCard = [
+      `${chalk.bold.green(`🎉 Welcome to NEXUS CLI v${info.latest}!`)}`,
+      '',
+      chalk.bold('Recommended Next Steps:'),
+      `  ${chalk.cyan('nexus upgrade')}                 ${chalk.dim('# Upgrade your current repo\'s .nexus/ brain & .mcp.json')}`,
+      `  ${chalk.cyan('nexus harness')}                 ${chalk.dim('# Launch the Web IDE & Agent Cockpit (http://localhost:3080)')}`,
+      `  ${chalk.cyan('nexus agent "<task>"')}          ${chalk.dim('# Run an autonomous task in your terminal')}`,
+      `  ${chalk.cyan('nexus doctor')}                  ${chalk.dim('# Verify 16 project brain & alignment gates')}`,
+    ].join('\n');
+
+    console.log(
+      boxen(postUpdateCard, {
+        padding: 1,
+        margin: { top: 1, bottom: 1, left: 0, right: 0 },
+        borderStyle: 'round',
+        borderColor: 'cyan',
+      }),
+    );
   } catch {
     logger.error('Automatic install failed.');
     logger.newline();
@@ -96,23 +139,26 @@ export function printUpdateBanner(info: {
   current: string;
   latest: string;
   headline: string;
+  highlights?: string[];
   installCmd: string;
 }): void {
+  const highlights = (info.highlights ?? getReleaseHighlights(info.latest)).slice(0, 3);
   const lines = [
-    chalk.yellow.bold(`💡 NEXUS v${info.latest} is available`)
+    chalk.yellow.bold(`💡 NEXUS CLI v${info.latest} is available`)
     + chalk.dim(` (you have v${info.current})`),
     '',
     `  ${chalk.bold("What's new:")} ${info.headline}`,
+    ...highlights.map((item) => `    ${chalk.cyan('•')} ${chalk.dim(item)}`),
     '',
-    `  ${chalk.dim('Update:')} ${chalk.cyan(info.installCmd)}`,
-    `  ${chalk.dim('or run:')} ${chalk.cyan('nexus update')}`,
+    `  ${chalk.dim('Update:')}      ${chalk.cyan('nexus update')}  ${chalk.dim(`(or ${info.installCmd})`)}`,
+    `  ${chalk.dim('Quick start:')} ${chalk.cyan('nexus harness')} ${chalk.dim('·')} ${chalk.cyan('nexus agent "<task>"')} ${chalk.dim('·')} ${chalk.cyan('nexus upgrade')}`,
   ].join('\n');
 
   console.log(
     boxen(lines, {
       padding: { top: 0, bottom: 0, left: 1, right: 1 },
       margin: { top: 1, bottom: 0, left: 0, right: 0 },
-      borderStyle: 'single',
+      borderStyle: 'round',
       borderColor: 'yellow',
       dimBorder: true,
     }),

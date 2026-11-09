@@ -19,12 +19,14 @@ export interface UpdateInfo {
   hasUpdate: boolean;
   /** One-line headline describing the most notable thing in the new version. */
   headline: string;
+  /** Bulleted highlights for the release. */
+  highlights?: string[];
   /** npm install command for the detected package manager. */
   installCmd: string;
 }
 
-// ─── Release Headlines ────────────────────────────────────────
-// Manually maintained map of version → headline string.
+// ─── Release Headlines & Highlights ───────────────────────────
+// Manually maintained map of version → headline string & bullet highlights.
 // When a new version is published, add its entry here.
 // The check walks from the target version downward to find the best match.
 
@@ -54,6 +56,45 @@ const RELEASE_HEADLINES: Record<string, string> = {
   '0.1.1': '🐛 Bug fixes and test improvements',
   '0.1.0': '🚀 Initial release, nexus init, adopt, 5 frameworks, AI config',
 };
+
+export const RELEASE_HIGHLIGHTS: Record<string, string[]> = {
+  '2.0.4': [
+    'Headless-safe `nexus init --yes` & `nexus adopt --yes` (works on empty directories & CI/autopilot)',
+    '23 MCP Brain tools including `nexus_plan_create`, `nexus_plan_start`, `nexus_plan_done` & `nexus_plan_record_alignment`',
+    'Strict workspace boundary lock (`stopAtDir` / `stopAtGitRoot`) prevents parent `.nexus/` hijacking',
+    'Multi-framework verified skill pack mounting in `nexus harness` (`shared` + all installed frameworks)',
+    'Verification coverage tiers (`verified_tiers` vs `not_verified`) in `nexus plan verify` for honest sign-off',
+  ],
+  '2.0.3': [
+    'Terminal agent driver alignment (`--profile headless`) and interactive task prompting',
+    'Seamless `nexus agent "<task>"` execution with streaming stderr reasoning',
+  ],
+  '2.0.2': [
+    'Automatic `@nexus-framework/harness` update check before launching Web UI or terminal sessions',
+    'One-step interactive update installer for NEXUS Harness',
+  ],
+  '2.0.0': [
+    'NEXUS Harness Web GUI (`nexus harness`) and autonomous terminal agent (`nexus agent`)',
+    'Provable Done verification (`nexus plan verify`) with tamper-evident SHA-256 evidence',
+    'ProjectGraph engine (`nexus graph`) linking Vision -> Features -> Plans -> Evidence',
+  ],
+};
+
+const DEFAULT_HIGHLIGHTS: string[] = [
+  '23 MCP Brain tools (`nexus_get_context`, `nexus_wake`, full plan & alignment lifecycle)',
+  'AI-Native Execution Harness (`nexus harness` Web UI & `nexus agent` terminal runner)',
+  'Provable Done verification (`nexus plan verify`) & 16-check `nexus doctor` health suite',
+  'Headless-safe `--yes` scaffolding & multi-framework SKILL_SPEC v2 packs',
+];
+
+export function getReleaseHighlights(version: string): string[] {
+  if (RELEASE_HIGHLIGHTS[version]) return RELEASE_HIGHLIGHTS[version];
+  const sorted = Object.keys(RELEASE_HIGHLIGHTS).sort((a, b) => (isNewer(b, a) ? 1 : -1));
+  for (const v of sorted) {
+    if (!isNewer(v, version)) return RELEASE_HIGHLIGHTS[v] ?? DEFAULT_HIGHLIGHTS;
+  }
+  return DEFAULT_HIGHLIGHTS;
+}
 
 // ─── Package Manager Detection ────────────────────────────────
 
@@ -145,6 +186,7 @@ export async function checkForUpdate(timeoutMs = 4000): Promise<UpdateInfo | nul
       latest,
       hasUpdate,
       headline: hasUpdate ? getHeadline(latest) : '',
+      highlights: hasUpdate ? getReleaseHighlights(latest) : [],
       installCmd: detectInstallCommand(pkg),
     };
   } catch {
