@@ -41,7 +41,11 @@ import {
   listAgentsTool,
   listPlansTool,
   listSkillsTool,
+  planCreateTool,
+  planDoneTool,
   planNoteTool,
+  planRecordAlignmentTool,
+  planStartTool,
   planTickTool,
   planVerifyTool,
   projectGraphTool,
@@ -307,6 +311,74 @@ export function buildMcpServer(options: BuildMcpServerOptions = {}): McpServer {
   // ── Write tools ────────────────────────────────────────────
 
   server.registerTool(
+    'nexus_plan_create',
+    {
+      title: 'Create plan',
+      description:
+        'Create a new durable plan in .nexus/plans/ from the canonical template, optionally starting it immediately.',
+      inputSchema: {
+        title: z.string().min(1).describe('Human-readable plan title'),
+        type: z
+          .enum(['feature', 'bug', 'refactor', 'spike', 'chore'])
+          .optional()
+          .describe('Plan template type (default: feature)'),
+        major: z.boolean().optional().describe('Mark a bug plan as major — opts it into the alignment gate'),
+        owner: z.string().optional().describe('Plan owner (default: unassigned)'),
+        phase: z.string().optional().describe('Phase label'),
+        estimate: z.string().optional().describe('Effort estimate, e.g. 2d'),
+        start: z.boolean().optional().describe('Immediately transition to in_progress and mark active'),
+      },
+    },
+    wrap(planCreateTool),
+  );
+
+  server.registerTool(
+    'nexus_plan_start',
+    {
+      title: 'Start plan',
+      description: 'Move a plan to in_progress and mark it active in .nexus/plans/_active.json.',
+      inputSchema: {
+        id: z.string().min(1).describe('Plan id'),
+      },
+    },
+    wrap(planStartTool),
+  );
+
+  server.registerTool(
+    'nexus_plan_done',
+    {
+      title: 'Complete plan',
+      description:
+        'Mark a plan done, remove it from active plans, rebuild the plan index, and append a completion entry to index.md.',
+      inputSchema: {
+        id: z.string().min(1).optional().describe('Plan id (defaults to the single active plan if omitted)'),
+        note: z.string().optional().describe('Optional completion summary appended to Evidence'),
+      },
+    },
+    wrap(planDoneTool),
+  );
+
+  server.registerTool(
+    'nexus_plan_record_alignment',
+    {
+      title: 'Record plan alignment (Grilling)',
+      description:
+        'Write a structured ## Grilling alignment record into a plan, clearing the pending marker and satisfying the alignment gate.',
+      inputSchema: {
+        id: z.string().min(1).optional().describe('Plan id (defaults to the single active plan if omitted)'),
+        ask: z.string().min(1).describe('Confirmed one-sentence summary of the ask'),
+        resolved: z.array(z.string().min(1)).min(1).describe('Resolved decision branches and rationale'),
+        outOfScope: z.array(z.string()).optional().describe('Explicitly ruled-out scope items'),
+        mode: z
+          .enum(['interactive', 'autopilot', 'recovered'])
+          .optional()
+          .describe('How the alignment was conducted (default: interactive)'),
+      },
+    },
+    wrap(planRecordAlignmentTool),
+  );
+
+  server.registerTool(
     'nexus_plan_tick',
     {
       title: 'Tick plan step',
@@ -314,7 +386,7 @@ export function buildMcpServer(options: BuildMcpServerOptions = {}): McpServer {
         'Mark a checklist step done (or reopen it). Schema-validated — use this instead of editing ' +
         'plan markdown by hand. Returns the next unchecked step.',
       inputSchema: {
-        id: z.string().min(1).describe('Plan id'),
+        id: z.string().min(1).optional().describe('Plan id (defaults to the single active plan if omitted)'),
         step: z.number().int().min(1).describe('1-based step index as shown by nexus_get_active_plan'),
         checked: z.boolean().optional().describe('false to reopen the step (default true)'),
       },
@@ -328,7 +400,7 @@ export function buildMcpServer(options: BuildMcpServerOptions = {}): McpServer {
       title: 'Add plan note',
       description: 'Append a timestamped note to a plan’s Notes section.',
       inputSchema: {
-        id: z.string().min(1).describe('Plan id'),
+        id: z.string().min(1).optional().describe('Plan id (defaults to the single active plan if omitted)'),
         message: z.string().min(1).describe('Note text'),
       },
     },

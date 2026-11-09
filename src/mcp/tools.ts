@@ -34,8 +34,9 @@ import { renderGraphDigest } from '../utils/graph/digest.js';
 import { parseProject } from '../utils/graph/parser.js';
 import type { ProjectGraph } from '../utils/graph/types.js';
 import { parseKnowledge, rankKnowledgeEntries, type KnowledgeEntry } from '../utils/knowledge.js';
-import { readActivePlans } from '../utils/plans/active.js';
+import { readActivePlans, removeActivePlan, writeActivePlans } from '../utils/plans/active.js';
 import { collectPlanSummaries, rebuildPlansIndex } from '../utils/plans/index-builder.js';
+import { transitionFrontmatter } from '../utils/plans/lifecycle.js';
 import {
   appendSectionEntry,
   getSection,
@@ -50,17 +51,26 @@ import { captureVitalSigns, type VitalSigns } from '../utils/sensors/index.js';
 import { parseSkillFrontmatter } from '../utils/skills/frontmatter.js';
 import {
   collectGates,
+  DEFAULT_GATE_RECORD,
+  DEFAULT_GATED_PLAN_TYPES,
   evaluateGate,
+  GRILLING_PENDING_MARKER,
+  normalizeSkillAlias,
+  planTypeOf,
+  recordIsSatisfied,
   taskLooksLikeBuild,
   type GateStatus,
 } from '../utils/skills/gate.js';
 import { rankByTriggers } from '../utils/skills/matching.js';
 import type { SkillGate, SkillInvocation } from '../utils/skills/types.js';
 import { CHARS_PER_TOKEN, countTokens } from '../utils/tokens.js';
+import { toSlug } from '../utils/validator.js';
 import {
+  computeVerificationCoverage,
   formatEvidenceBlock,
   generateDefaultVerifyManifest,
   loadVerifyManifest,
+  parseEvidenceBlock,
   runVerifyChecks,
   saveVerifyManifest,
   type VerifyEvidenceBlock,
@@ -353,37 +363,42 @@ export async function projectGraphTool(
   return { graph, digest: renderGraphDigest(graph) };
 }
 
-/** Read one skill by name, honoring custom > core > community > verified precedence. */
+/** Read one skill by name, honoring custom > core > community > verified precedence and common aliases. */
 export async function getSkillTool(
   ctx: BrainContext,
   input: { name: string },
 ): Promise<{ name: string; source: SkillSource; markdown: string }> {
-  const fileName = `${input.name.replace(/\.md$/, '')}.md`;
+  const rawSlug = input.name.trim().replace(/\.md$/, '');
+  const normalizedSlug = normalizeSkillAlias(rawSlug);
+  const candidateSlugs = rawSlug === normalizedSlug ? [rawSlug] : [rawSlug, normalizedSlug];
 
-  for (const source of SKILL_DIRS) {
-    const filePath = path.join(ctx.skillsDir, source, fileName);
-    if (await fs.pathExists(filePath)) {
-      return { name: input.name, source, markdown: await fs.readFile(filePath, 'utf-8') };
+  for (const slug of candidateSlugs) {
+    const fileName = `${slug}.md`;
+    for (const source of SKILL_DIRS) {
+      const filePath = path.join(ctx.skillsDir, source, fileName);
+      if (await fs.pathExists(filePath)) {
+        return { name: slug, source, markdown: await fs.readFile(filePath, 'utf-8') };
+      }
     }
   }
 
   // Fallback to verified registry (@nexus-framework/skills)
   try {
     const { getSkillContent, listFrameworks } = await import('@nexus-framework/skills');
-    const slug = input.name.replace(/\.md$/, '');
+    for (const slug of candidateSlugs) {
+      // Check shared first
+      const sharedContent = getSkillContent('shared', slug);
+      if (sharedContent) {
+        return { name: slug, source: 'verified', markdown: sharedContent };
+      }
 
-    // Check shared first
-    const sharedContent = getSkillContent('shared', slug);
-    if (sharedContent) {
-      return { name: input.name, source: 'verified', markdown: sharedContent };
-    }
-
-    // Check other frameworks
-    for (const fw of listFrameworks()) {
-      if (fw === 'shared') continue;
-      const content = getSkillContent(fw, slug);
-      if (content) {
-        return { name: input.name, source: 'verified', markdown: content };
+      // Check other frameworks
+      for (const fw of listFrameworks()) {
+        if (fw === 'shared') continue;
+        const content = getSkillContent(fw, slug);
+        if (content) {
+          return { name: slug, source: 'verified', markdown: content };
+        }
       }
     }
   } catch {
@@ -944,8 +959,338 @@ async function readCachedVitalSigns(ctx: BrainContext): Promise<VitalSigns | nul
  * Write tools — schema-validated brain mutations
  * ────────────────────────────────────────────────────────────── */
 
-export interface PlanTickInput {
+export interface PlanCreateInput {
+  title: string;
+  type?: 'feature' | 'bug' | 'refactor' | 'spike' | 'chore';
+  major?: boolean;
+  owner?: string;
+  phase?: string;
+  estimate?: string;
+  start?: boolean;
+}
+
+export interface PlanCreateResult {
   id: string;
+  path: string;
+  status: string;
+  type: string;
+  gated: boolean;
+  active: boolean;
+}
+
+export async function planCreateTool(
+  ctx: BrainContext,
+  input: PlanCreateInput,
+): Promise<PlanCreateResult> {
+  const title = (input.title ?? '').trim();
+  const id = toSlug(title);
+  if (!title || !id) {
+    throw new McpToolError('Plan title must produce a valid non-empty slug.');
+  }
+
+  await fs.ensureDir(ctx.plansDir);
+  const filePath = planPath(ctx, id);
+  if (await fs.pathExists(filePath)) {
+    throw new McpToolError(`Plan already exists: .nexus/plans/${id}.md`);
+  }
+
+  const today = todayStamp();
+  const planType = input.type ?? 'feature';
+  const major = planType === 'bug' && input.major === true;
+  const gated =
+    (DEFAULT_GATED_PLAN_TYPES as readonly string[]).includes(planType) || major;
+  const status = input.start ? 'in_progress' : 'draft';
+
+  const phaseMap: Record<string, string> = {
+    feature: 'feature-delivery',
+    bug: 'stabilization',
+    refactor: 'refactor',
+    spike: 'research',
+    chore: 'maintenance',
+  };
+  const estimateMap: Record<string, string> = {
+    feature: '3d',
+    bug: '1d',
+    refactor: '2d',
+    spike: '1d',
+    chore: '0.5d',
+  };
+
+  const lines = [
+    '---',
+    'nexus_plan: true',
+    `id: "${id}"`,
+    `title: "${title.replace(/"/g, '\\"')}"`,
+    `status: "${status}"`,
+    `created: "${today}"`,
+    `updated: "${today}"`,
+    `owner: "${input.owner ?? 'unassigned'}"`,
+    `source: "manual:${planType}"`,
+    `type: "${planType}"`,
+  ];
+  if (major) lines.push('major: true');
+  lines.push(
+    'parent: null',
+    `estimate: "${input.estimate ?? estimateMap[planType] ?? '2d'}"`,
+    `phase: "${input.phase ?? phaseMap[planType] ?? 'feature-delivery'}"`,
+    `tags: ["${planType}"]`,
+    '---',
+    '',
+    '## Goal',
+    `Describe the desired outcome for "${title}".`,
+    '',
+    '## Why',
+    'Explain why this work matters now.',
+    '',
+  );
+
+  if (gated) {
+    lines.push(
+      '## Grilling',
+      `<!-- ${GRILLING_PENDING_MARKER} — run the \`grilling\` skill, then replace this block. -->`,
+      '',
+      '**Ask:** (one-sentence restatement of what is being built, confirmed by the human)',
+      '',
+      '**Resolved**',
+      '- (branch — decision, and why the alternative was rejected)',
+      '',
+      '**Out of scope**',
+      '- (what was explicitly ruled out, so it is not re-litigated later)',
+      '',
+    );
+  }
+
+  lines.push(
+    '## Acceptance Criteria',
+    '- [ ] Criterion 1',
+    '- [ ] Criterion 2',
+    '',
+    '## Steps',
+    '- [ ] Step 1',
+    '- [ ] Step 2',
+    '- [ ] Step 3',
+    '',
+    '## Notes',
+    '- (none yet)',
+    '',
+    '## Evidence',
+    '- (to be filled)',
+    '',
+  );
+
+  await fs.writeFile(filePath, lines.join('\n'), 'utf-8');
+  if (input.start) {
+    const state = await readActivePlans(ctx.plansDir);
+    await writeActivePlans(ctx.plansDir, {
+      ...state,
+      active: [id, ...state.active.filter((item) => item !== id)],
+      by: 'nexus mcp (nexus_plan_create)',
+      set_at: new Date().toISOString(),
+    });
+  }
+  await rebuildPlansIndex(ctx.plansDir);
+
+  return {
+    id,
+    path: `.nexus/plans/${id}.md`,
+    status,
+    type: planType,
+    gated,
+    active: Boolean(input.start),
+  };
+}
+
+export interface PlanStartInput {
+  id: string;
+}
+
+export interface PlanStartResult {
+  id: string;
+  status: string;
+  active: true;
+  gated: boolean;
+  gateSatisfied: boolean;
+}
+
+export async function planStartTool(
+  ctx: BrainContext,
+  input: PlanStartInput,
+): Promise<PlanStartResult> {
+  const { id, plan } = await resolveTargetPlan(ctx, input.id);
+  if (plan.frontmatter.status !== 'in_progress') {
+    plan.frontmatter = transitionFrontmatter(plan.frontmatter, 'in_progress');
+  }
+  await writePlanFile(planPath(ctx, id), plan);
+  const state = await readActivePlans(ctx.plansDir);
+  await writeActivePlans(ctx.plansDir, {
+    ...state,
+    active: [id, ...state.active.filter((item) => item !== id)],
+    by: 'nexus mcp (nexus_plan_start)',
+    set_at: new Date().toISOString(),
+  });
+  await rebuildPlansIndex(ctx.plansDir);
+
+  const type = planTypeOf(plan.frontmatter);
+  const gated =
+    type !== null &&
+    ((DEFAULT_GATED_PLAN_TYPES as readonly string[]).includes(type) ||
+      (type === 'bug' && plan.frontmatter.major === true));
+  const gateSatisfied = gated
+    ? recordIsSatisfied(plan, { planTypes: [...DEFAULT_GATED_PLAN_TYPES], record: DEFAULT_GATE_RECORD })
+    : true;
+
+  return {
+    id,
+    status: plan.frontmatter.status,
+    active: true,
+    gated,
+    gateSatisfied,
+  };
+}
+
+export interface PlanDoneInput {
+  id?: string;
+  note?: string;
+}
+
+export interface PlanDoneResult {
+  id: string;
+  status: 'done';
+  verified: boolean;
+  waived: boolean;
+}
+
+export async function planDoneTool(
+  ctx: BrainContext,
+  input: PlanDoneInput = {},
+): Promise<PlanDoneResult> {
+  const { id, plan } = await resolveTargetPlan(ctx, input.id);
+
+  let nextPlan = plan;
+  if (plan.frontmatter.status !== 'done') {
+    nextPlan = {
+      ...plan,
+      frontmatter: transitionFrontmatter(plan.frontmatter, 'done'),
+    };
+  }
+
+  if (input.note) {
+    const entry = `- ${new Date().toISOString()} — ${input.note}`;
+    nextPlan = appendSectionEntry(nextPlan, 'Evidence', entry);
+  }
+
+  const evidenceSection = getSection(nextPlan, 'Evidence');
+  const evidenceBody = (evidenceSection?.content ?? '').trim();
+  const evidenceBlock = parseEvidenceBlock(evidenceBody);
+  const waived = /\bWAIVER:\s*.+/i.test(evidenceBody) || Boolean(evidenceBlock?.waiver);
+  const verified =
+    (Boolean(evidenceBlock && evidenceBlock.checks.length > 0 && evidenceBlock.checks.every((c) => c.exit === 0))) ||
+    waived;
+
+  await writePlanFile(planPath(ctx, id), nextPlan);
+  await removeActivePlan(ctx.plansDir, id);
+  await rebuildPlansIndex(ctx.plansDir);
+
+  const indexPath = path.join(ctx.docsDir, 'index.md');
+  if (await fs.pathExists(indexPath)) {
+    const today = todayStamp();
+    const entry = `- ${today} — ✅ Completed plan \`${id}\`: ${nextPlan.frontmatter.title}`;
+    const indexContent = await fs.readFile(indexPath, 'utf-8');
+    const marker = "## ⏭️ What's Next";
+    if (!indexContent.includes(entry) && indexContent.includes(marker)) {
+      const updated = indexContent.replace(marker, `## ✅ Progress Log\n\n${entry}\n\n${marker}`);
+      await fs.writeFile(indexPath, updated, 'utf-8');
+    } else if (!indexContent.includes(entry)) {
+      await fs.writeFile(indexPath, `${indexContent.trimEnd()}\n\n${entry}\n`, 'utf-8');
+    }
+  }
+
+  return { id, status: 'done', verified, waived };
+}
+
+export interface PlanRecordAlignmentInput {
+  id?: string;
+  ask: string;
+  resolved: string[];
+  outOfScope?: string[];
+  mode?: 'interactive' | 'autopilot' | 'recovered';
+}
+
+export interface PlanRecordAlignmentResult {
+  id: string;
+  recorded: true;
+  mode: 'interactive' | 'autopilot' | 'recovered';
+  satisfied: boolean;
+}
+
+export async function planRecordAlignmentTool(
+  ctx: BrainContext,
+  input: PlanRecordAlignmentInput,
+): Promise<PlanRecordAlignmentResult> {
+  const { id, plan } = await resolveTargetPlan(ctx, input.id);
+  const ask = (input.ask ?? '').trim();
+  if (!ask) {
+    throw new McpToolError('Alignment record requires a non-empty `ask` summary.');
+  }
+  const resolvedList = (input.resolved ?? []).map((item) => item.trim()).filter(Boolean);
+  if (resolvedList.length === 0) {
+    throw new McpToolError('Alignment record requires at least one item in `resolved`.');
+  }
+
+  const mode = input.mode ?? 'interactive';
+  const resolvedLines = resolvedList.map((item) => `- ${item.replace(/^[-*]\s*/, '')}`);
+  const outOfScopeItems =
+    input.outOfScope && input.outOfScope.length > 0
+      ? input.outOfScope.map((item) => `- ${item.trim().replace(/^[-*]\s*/, '')}`).filter((line) => line !== '-')
+      : ['- None specified'];
+
+  const grillingContent = [
+    `**Mode:** ${mode}`,
+    '',
+    `**Ask:** ${ask}`,
+    '',
+    '**Resolved**',
+    ...resolvedLines,
+    '',
+    '**Out of scope**',
+    ...outOfScopeItems,
+  ].join('\n');
+
+  let next: PlanDocument;
+  if (getSection(plan, 'Grilling')) {
+    next = setSection(plan, 'Grilling', grillingContent);
+  } else {
+    const insertIdx = plan.sections.findIndex((s) => {
+      const h = s.heading.trim().toLowerCase();
+      return h === 'acceptance criteria' || h === 'steps';
+    });
+    const sections = [...plan.sections];
+    const grillingSection = { heading: 'Grilling', content: grillingContent };
+    if (insertIdx >= 0) {
+      sections.splice(insertIdx, 0, grillingSection);
+    } else {
+      sections.push(grillingSection);
+    }
+    next = {
+      ...plan,
+      sections,
+    };
+  }
+  next.frontmatter.updated = todayStamp();
+
+  await writePlanFile(planPath(ctx, id), next);
+  await rebuildPlansIndex(ctx.plansDir);
+
+  const satisfied = recordIsSatisfied(next, {
+    planTypes: [...DEFAULT_GATED_PLAN_TYPES],
+    record: DEFAULT_GATE_RECORD,
+  });
+
+  return { id, recorded: true, mode, satisfied };
+}
+
+export interface PlanTickInput {
+  id?: string;
   /** 1-based step index as shown by nexus_get_active_plan. */
   step: number;
   /** Set false to reopen a step. Default true. */
@@ -956,17 +1301,17 @@ export async function planTickTool(
   ctx: BrainContext,
   input: PlanTickInput,
 ): Promise<{ id: string; step: number; checked: boolean; nextStep: string | null }> {
-  const plan = await requirePlan(ctx, input.id);
+  const { id, plan } = await resolveTargetPlan(ctx, input.id);
 
   const stepsSection = getSection(plan, 'Steps');
   if (!stepsSection) {
-    throw new McpToolError(`Plan "${input.id}" has no "Steps" section.`);
+    throw new McpToolError(`Plan "${id}" has no "Steps" section.`);
   }
 
   const checklist = parseChecklist(stepsSection.content);
   if (input.step < 1 || input.step > checklist.length) {
     throw new McpToolError(
-      `Step ${input.step} is out of range — plan "${input.id}" has ${checklist.length} steps (1-based).`,
+      `Step ${input.step} is out of range — plan "${id}" has ${checklist.length} steps (1-based).`,
     );
   }
 
@@ -974,26 +1319,26 @@ export async function planTickTool(
   const next = setSection(plan, 'Steps', updateChecklistItem(stepsSection.content, input.step, checked));
   next.frontmatter.updated = todayStamp();
 
-  await writePlanFile(planPath(ctx, input.id), next);
+  await writePlanFile(planPath(ctx, id), next);
   await rebuildPlansIndex(ctx.plansDir);
 
-  return { id: input.id, step: input.step, checked, nextStep: firstUncheckedStep(next) };
+  return { id, step: input.step, checked, nextStep: firstUncheckedStep(next) };
 }
 
 export async function planNoteTool(
   ctx: BrainContext,
-  input: { id: string; message: string },
+  input: { id?: string; message: string },
 ): Promise<{ id: string; noted: string }> {
-  const plan = await requirePlan(ctx, input.id);
+  const { id, plan } = await resolveTargetPlan(ctx, input.id);
 
   const stamp = new Date().toISOString();
   const next = appendSectionEntry(plan, 'Notes', `- ${stamp} — ${input.message}`);
   next.frontmatter.updated = todayStamp();
 
-  await writePlanFile(planPath(ctx, input.id), next);
+  await writePlanFile(planPath(ctx, id), next);
   await rebuildPlansIndex(ctx.plansDir);
 
-  return { id: input.id, noted: `${stamp} — ${input.message}` };
+  return { id, noted: `${stamp} — ${input.message}` };
 }
 
 export interface PlanVerifyToolInput {
@@ -1006,7 +1351,7 @@ export async function planVerifyTool(
   ctx: BrainContext,
   input: PlanVerifyToolInput,
 ): Promise<{ success: boolean; evidence: VerifyEvidenceBlock }> {
-  const plan = await requirePlan(ctx, input.id);
+  const { id, plan } = await resolveTargetPlan(ctx, input.id);
   const projectRoot = path.dirname(ctx.nexusDir);
 
   let manifest = await loadVerifyManifest(ctx.nexusDir);
@@ -1031,11 +1376,14 @@ export async function planVerifyTool(
     }
   }
 
+  const coverage = computeVerificationCoverage(checkResults);
   const evidenceBlock: VerifyEvidenceBlock = {
     verified_at: new Date().toISOString(),
     brain_hash: brainHash,
     wake_token: wakeToken,
     checks: checkResults,
+    verified_tiers: coverage.verified_tiers,
+    not_verified: coverage.not_verified,
     ...(input.waiver ? { waiver: input.waiver } : {}),
   };
 
@@ -1043,7 +1391,7 @@ export async function planVerifyTool(
   const next = setSection(plan, 'Evidence', formattedBlock);
   next.frontmatter.updated = todayStamp();
 
-  await writePlanFile(planPath(ctx, input.id), next);
+  await writePlanFile(planPath(ctx, id), next);
   await rebuildPlansIndex(ctx.plansDir);
 
   const allPassed = checkResults.every((c) => c.exit === 0);
@@ -1083,7 +1431,7 @@ export async function addKnowledgeEntryTool(
       const statusIcon = statusIcons[input.status ?? 'completed'] ?? '❔';
       
       await appendProgressEntry(
-        input.scope ? resolveBrainScope(input.scope) : ctx.nexusDir,
+        input.scope ? resolveBrainScope(input.scope, ctx.projectRoot) : ctx.nexusDir,
         {
           date: new Date().toISOString().split('T')[0],
           statusIcon,
@@ -1097,7 +1445,13 @@ export async function addKnowledgeEntryTool(
       throw new McpToolError('category, title, and body are required for knowledge entries');
     }
 
-    const { heading, appended } = await appendKnowledgeEntry(ctx.nexusDir, input as any); // Cast for strict types (already validated by Zod)
+    const { heading, appended } = await appendKnowledgeEntry(ctx.nexusDir, {
+      category: input.category,
+      title: input.title,
+      body: input.body,
+      why: input.why,
+      howToApply: input.howToApply,
+    });
     return { heading, appended };
   } catch (error) {
     if (error instanceof BrainMemoryError) {
@@ -1121,12 +1475,30 @@ async function readPlanIfExists(ctx: BrainContext, id: string): Promise<PlanDocu
   return parsePlanContent(await fs.readFile(filePath, 'utf-8'));
 }
 
-async function requirePlan(ctx: BrainContext, id: string): Promise<PlanDocument> {
-  const plan = await readPlanIfExists(ctx, id);
-  if (!plan) {
-    throw new McpToolError(`Plan not found: .nexus/plans/${id}.md`);
+async function resolveTargetPlan(
+  ctx: BrainContext,
+  requestedId?: string,
+): Promise<{ id: string; plan: PlanDocument }> {
+  const trimmed = requestedId?.trim();
+  if (trimmed) {
+    const direct = await readPlanIfExists(ctx, trimmed);
+    if (direct) return { id: trimmed, plan: direct };
   }
-  return plan;
+
+  const state = await readActivePlans(ctx.plansDir);
+  for (const activeId of state.active) {
+    if (activeId) {
+      const activePlan = await readPlanIfExists(ctx, activeId);
+      if (activePlan) return { id: activeId, plan: activePlan };
+    }
+  }
+
+  if (trimmed) {
+    throw new McpToolError(`Plan not found: .nexus/plans/${trimmed}.md`);
+  }
+  throw new McpToolError(
+    'No plan id provided and no single active plan found. Pass `id` explicitly or start a plan with `nexus_plan_start`.',
+  );
 }
 
 function firstUncheckedStep(plan: PlanDocument): string | null {

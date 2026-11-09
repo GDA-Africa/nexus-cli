@@ -212,3 +212,24 @@ export function taskLooksLikeBuild(task: string): boolean {
   const normalized = task.toLowerCase();
   return BUILD_SIGNALS.some((signal) => normalized.includes(signal));
 }
+
+/**
+ * Common skill alias map so agents or slash commands calling e.g. `grill` or
+ * `grill-me` resolve cleanly to the canonical `grilling` skill slug.
+ */
+export const SKILL_ALIASES: Readonly<Record<string, string>> = {
+  grill: 'grilling',
+  'grill-me': 'grilling',
+  interview: 'grilling',
+  alignment: 'grilling',
+  plan: 'nexus-plans-workflow',
+  plans: 'nexus-plans-workflow',
+  knowledge: 'knowledge-logging',
+};
+
+/** Normalize a requested skill name or alias to its canonical slug. */
+export function normalizeSkillAlias(name: string): string {
+  const stripped = name.trim().replace(/\.md$/, '');
+  const lower = stripped.toLowerCase();
+  return SKILL_ALIASES[lower] ?? stripped;
+}

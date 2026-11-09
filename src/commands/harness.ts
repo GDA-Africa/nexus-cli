@@ -258,10 +258,13 @@ export async function runHarnessLauncher(options: HarnessLauncherCliOptions = {}
   }
 
   try {
-    const { getSkillsDir } = await import('@nexus-framework/skills');
-    const sharedDir = getSkillsDir('shared');
-    if (await fs.pathExists(sharedDir) && !skillDirs.includes(sharedDir)) {
-      skillDirs.push(sharedDir);
+    const { getSkillsDir, listFrameworks } = await import('@nexus-framework/skills');
+    const frameworks = ['shared', ...listFrameworks().filter((f: string) => f !== 'shared')];
+    for (const fw of frameworks) {
+      const dir = getSkillsDir(fw);
+      if (await fs.pathExists(dir) && !skillDirs.includes(dir)) {
+        skillDirs.push(dir);
+      }
     }
   } catch {
     // verified skills package optional

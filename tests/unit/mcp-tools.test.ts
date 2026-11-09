@@ -31,7 +31,11 @@ import {
   getContextTool,
   getSkillTool,
   listSkillsTool,
+  planCreateTool,
+  planDoneTool,
   planNoteTool,
+  planRecordAlignmentTool,
+  planStartTool,
   planTickTool,
   queryKnowledgeTool,
   wakeTool,
@@ -149,6 +153,12 @@ describe('resolveBrainContext', () => {
     expect(ctx.nexusDir).toBe(path.join(tmpDir, '.nexus'));
     expect(ctx.plansDir).toBe(path.join(tmpDir, '.nexus', 'plans'));
   });
+
+  it('throws McpToolError when stopAtDir prevents climbing to parent .nexus', async () => {
+    const nested = path.join(tmpDir, 'packages', 'sub-project');
+    await fs.ensureDir(nested);
+    expect(() => resolveBrainContext(nested, { stopAtDir: nested })).toThrow(McpToolError);
+  });
 });
 
 /* ──────────────────────────────────────────────────────────────
@@ -227,16 +237,63 @@ describe('planTickTool', () => {
     await expect(planTickTool(ctx, { id: 'test-plan', step: 9 })).rejects.toThrow(/out of range/);
   });
 
-  it('rejects unknown plan ids', async () => {
+  it('falls back to the single active plan when id is omitted or not found on disk', async () => {
+    const omitted = await planTickTool(ctx, { step: 2 });
+    expect(omitted.id).toBe('test-plan');
+    expect(omitted.checked).toBe(true);
+
+    const wrongId = await planTickTool(ctx, { id: 'wrong-plan-id', step: 3 });
+    expect(wrongId.id).toBe('test-plan');
+    expect(wrongId.checked).toBe(true);
+  });
+
+  it('rejects unknown plan ids when no single active plan exists', async () => {
+    await fs.writeJson(path.join(ctx.plansDir, '_active.json'), { active: [], set_at: '', by: 'test' });
     await expect(planTickTool(ctx, { id: 'nope', step: 1 })).rejects.toThrow(/not found/i);
   });
 });
 
 describe('planNoteTool', () => {
-  it('appends a timestamped note', async () => {
-    await planNoteTool(ctx, { id: 'test-plan', message: 'hello from mcp' });
+  it('appends a timestamped note and self-heals omitted id via single active plan', async () => {
+    await planNoteTool(ctx, { message: 'hello from mcp' });
     const content = await fs.readFile(path.join(ctx.plansDir, 'test-plan.md'), 'utf-8');
     expect(content).toMatch(/## Notes\n[\s\S]*hello from mcp/);
+  });
+});
+
+describe('plan lifecycle tools (create, start, record_alignment, done)', () => {
+  it('creates, starts, records alignment, and completes a plan end-to-end', async () => {
+    const created = await planCreateTool(ctx, {
+      title: 'Lifecycle Feature Plan',
+      type: 'feature',
+      owner: 'agent',
+    });
+    expect(created.id).toBe('lifecycle-feature-plan');
+    expect(created.status).toBe('draft');
+    expect(created.gated).toBe(true);
+    expect(created.active).toBe(false);
+
+    const started = await planStartTool(ctx, { id: created.id });
+    expect(started.status).toBe('in_progress');
+    expect(started.active).toBe(true);
+    expect(started.gated).toBe(true);
+    expect(started.gateSatisfied).toBe(false);
+
+    const aligned = await planRecordAlignmentTool(ctx, {
+      ask: 'Build the lifecycle feature plan cleanly.',
+      resolved: ['Storage — markdown in .nexus/plans/'],
+      outOfScope: ['External database'],
+      mode: 'autopilot',
+    });
+    expect(aligned.id).toBe(created.id);
+    expect(aligned.recorded).toBe(true);
+    expect(aligned.satisfied).toBe(true);
+
+    const done = await planDoneTool(ctx, { note: 'WAIVER: unit test lifecycle check' });
+    expect(done.id).toBe(created.id);
+    expect(done.status).toBe('done');
+    expect(done.waived).toBe(true);
+    expect(done.verified).toBe(true);
   });
 });
 
@@ -289,6 +346,17 @@ describe('skills tools', () => {
     const skill = await getSkillTool(ctx, { name: 'database' });
     expect(skill.source).toBe('custom');
     expect(skill.markdown).toContain('Custom content wins.');
+  });
+
+  it('normalizes common skill aliases like "grill" -> "grilling"', async () => {
+    await fs.writeFile(
+      path.join(tmpDir, '.nexus', 'skills', 'core', 'grilling.md'),
+      '---\nskill: grilling\n---\n\n# Grilling Skill\n',
+    );
+    const skill = await getSkillTool(ctx, { name: 'grill' });
+    expect(skill.name).toBe('grilling');
+    expect(skill.source).toBe('core');
+    expect(skill.markdown).toContain('# Grilling Skill');
   });
 
   it('errors cleanly on unknown skills', async () => {
@@ -397,7 +465,7 @@ describe('buildMcpServer (end-to-end)', () => {
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
 
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(19);
+    expect(tools).toHaveLength(23);
     const toolNames = tools.map((t) => t.name);
     for (const name of [
       'nexus_list_agents',
@@ -415,6 +483,10 @@ describe('buildMcpServer (end-to-end)', () => {
       'nexus_doctor',
       'nexus_list_skills',
       'nexus_get_skill',
+      'nexus_plan_create',
+      'nexus_plan_start',
+      'nexus_plan_done',
+      'nexus_plan_record_alignment',
       'nexus_plan_tick',
       'nexus_plan_note',
       'nexus_plan_verify',
