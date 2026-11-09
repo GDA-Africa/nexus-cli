@@ -34,10 +34,35 @@ export interface AdoptionContext {
  * Run the pre-adoption interview.
  *
  * @param projectInfo - Detected project information (used for smart defaults)
+ * @param options - Optional flags (`yes` to bypass interactive prompts in headless mode)
  * @returns User responses to guide doc generation
  */
-export async function promptAdoption(projectInfo: ProjectInfo): Promise<AdoptionContext> {
+export async function promptAdoption(
+  projectInfo: ProjectInfo,
+  options?: { yes?: boolean },
+): Promise<AdoptionContext> {
   const displayName = projectInfo.name ?? 'this project';
+  const isHeadless = Boolean(options?.yes) || !process.stdin.isTTY;
+
+  if (isHeadless) {
+    const defaultDescription =
+      projectInfo.description && projectInfo.description.trim().length >= 10
+        ? projectInfo.description.trim()
+        : `Core application and services for ${displayName}`;
+    const detectedStack = projectInfo.framework ?? 'unknown';
+    const techStack =
+      detectedStack === 'unknown' || detectedStack === 'node'
+        ? buildTechStackGuess(projectInfo)
+        : detectedStack;
+
+    return {
+      projectDescription: defaultDescription,
+      architectureType: detectArchitectureType(projectInfo),
+      techStack,
+      painPoints: '',
+      localOnly: false,
+    };
+  }
 
   console.log('');
   console.log('🔮 Let\'s set up NEXUS for your existing project.');

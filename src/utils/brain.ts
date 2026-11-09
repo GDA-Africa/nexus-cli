@@ -3,29 +3,56 @@ import path from 'node:path';
 
 import fs from 'fs-extra';
 
+export interface GetNexusDirOptions {
+  /** Stop walking upward once this directory has been checked (never climb into its parents). */
+  stopAtDir?: string;
+  /** Stop walking upward if `.git` exists in the current directory and `.nexus` does not. */
+  stopAtGitRoot?: boolean;
+}
+
 /**
  * Locate the .nexus directory by walking up from the current directory.
  * @param startDir The directory to start searching from. Defaults to process.cwd().
+ * @param options Optional boundary controls (`stopAtDir`, `stopAtGitRoot`).
  * @returns The absolute path to the .nexus directory, or null if not found.
  */
-export function getNexusDir(startDir: string = process.cwd()): string | null {
+export function getNexusDir(
+  startDir: string = process.cwd(),
+  options?: GetNexusDirOptions,
+): string | null {
   let currentDir = path.resolve(startDir);
   const root = path.parse(currentDir).root;
+  const stopBoundary = options?.stopAtDir ? path.resolve(options.stopAtDir) : null;
 
-  while (currentDir !== root) {
+  let searching = true;
+  while (searching) {
     const nexusPath = path.join(currentDir, '.nexus');
     if (fs.existsSync(nexusPath) && fs.statSync(nexusPath).isDirectory()) {
-      // For tests, do not climb outside the temp dir if we are trapped there.
-      // But in real execution, we just return the first .nexus we find walking up.
       return nexusPath;
     }
-    currentDir = path.dirname(currentDir);
-  }
 
-  // Check the root directory itself
-  const rootNexusPath = path.join(root, '.nexus');
-  if (fs.existsSync(rootNexusPath) && fs.statSync(rootNexusPath).isDirectory()) {
-    return rootNexusPath;
+    if (stopBoundary && currentDir === stopBoundary) {
+      return null;
+    }
+
+    if (options?.stopAtGitRoot) {
+      const gitPath = path.join(currentDir, '.git');
+      if (fs.existsSync(gitPath)) {
+        return null;
+      }
+    }
+
+    if (currentDir === root) {
+      searching = false;
+      break;
+    }
+
+    const parentDir = path.dirname(currentDir);
+    if (parentDir === currentDir) {
+      searching = false;
+      break;
+    }
+    currentDir = parentDir;
   }
 
   return null;

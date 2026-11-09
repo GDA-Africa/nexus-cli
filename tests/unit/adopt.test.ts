@@ -13,8 +13,11 @@ import path from 'node:path';
 import fs from 'fs-extra';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
+import { adoptCommand } from '../../src/commands/adopt.js';
 import { generateAiConfig } from '../../src/generators/ai-config.js';
 import { generateDocs } from '../../src/generators/docs.js';
+import { promptAdoption } from '../../src/prompts/adoption.js';
+import { runPrompts } from '../../src/prompts/index.js';
 import type { NexusConfig } from '../../src/types/config.js';
 import { DEFAULT_PERSONA } from '../../src/types/config.js';
 import { isExistingProject, detectProject } from '../../src/utils/project-detector.js';
@@ -311,5 +314,35 @@ describe('AI config onboarding protocol', () => {
     const instructions = files.find((f) => f.path === '.nexus/ai/instructions.md');
     const content = instructions!.content.toLowerCase();
     expect(content).toMatch(/analy[sz]e|inspect|scan|infer/);
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════
+ * 5. Headless / --yes mode for runPrompts, promptAdoption, and adoptCommand
+ * ══════════════════════════════════════════════════════════════ */
+
+describe('headless --yes mode', () => {
+  it('runPrompts returns sensible defaults immediately when yes: true', async () => {
+    const config = await runPrompts('Headless Demo App', false, { yes: true });
+    expect(config.projectName).toBe('headless-demo-app');
+    expect(config.displayName).toBe('Headless Demo App');
+    expect(config.projectType).toBe('web');
+    expect(config.frontendFramework).toBe('nextjs');
+    expect(config.installDeps).toBe(false);
+    expect(config.enableSkills).toBe(true);
+  });
+
+  it('promptAdoption returns smart defaults without interactive prompts when yes: true', async () => {
+    const info = await detectProject(tmpDir);
+    const context = await promptAdoption(info, { yes: true });
+    expect(context.projectDescription.length).toBeGreaterThanOrEqual(10);
+    expect(context.architectureType).toBe('monolith');
+    expect(context.localOnly).toBe(false);
+  });
+
+  it('adoptCommand succeeds on an empty directory when yes: true', async () => {
+    await adoptCommand(tmpDir, { yes: true });
+    expect(await fs.pathExists(path.join(tmpDir, '.nexus', 'docs', 'index.md'))).toBe(true);
+    expect(await fs.pathExists(path.join(tmpDir, '.nexus', 'manifest.json'))).toBe(true);
   });
 });

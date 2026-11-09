@@ -86,17 +86,20 @@ program
   .description('Initialize a new NEXUS project with interactive setup')
   .option('--adopt', 'Shorthand: same as `nexus adopt` (add NEXUS to an existing project)')
   .option('--local', 'Configure NEXUS as local-only (not tracked by git)')
+  .option('-y, --yes', 'Skip interactive prompts and use sensible defaults')
   .option('--ui <provider>', 'UI generator for this run: chameleon | none (overrides saved preference)')
   .option('--explain', 'Explain where the resolved UI preference came from')
   .action(async (projectName: string | undefined, options: {
     adopt?: boolean;
     local?: boolean;
+    yes?: boolean;
     ui?: string;
     explain?: boolean;
   }) => {
     await initCommand(projectName, {
       adopt: options.adopt ?? false,
       local: options.local ?? false,
+      yes: options.yes ?? false,
       ui: options.ui,
       explain: options.explain ?? false,
     });
@@ -106,7 +109,8 @@ program
   .command('adopt [path]')
   .description('Add NEXUS docs & AI config to an existing project (no scaffolding)')
   .option('--force', 'Force adoption even if no project is detected')
-  .action(async (targetPath: string | undefined, options: { force?: boolean }) => {
+  .option('-y, --yes', 'Skip interactive prompts and use sensible defaults')
+  .action(async (targetPath: string | undefined, options: { force?: boolean; yes?: boolean }) => {
     await adoptCommand(targetPath, options);
   });
 

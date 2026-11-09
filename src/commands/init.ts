@@ -27,6 +27,7 @@ import { adoptCommand } from './adopt.js';
 export interface InitOptions {
   adopt?: boolean;
   local?: boolean;
+  yes?: boolean;
   /** `--ui chameleon` / `--ui none` — highest-precedence UI preference. */
   ui?: string;
   /** Print which config file the UI preference resolved from. */
@@ -47,7 +48,7 @@ export async function initCommand(
 
   // ─── Adopt mode ────────────────────────────────────────────
   if (options.adopt) {
-    await adoptCommand(projectName);
+    await adoptCommand(projectName, { force: true, yes: options.yes });
     return;
   }
 
@@ -77,8 +78,8 @@ export async function initCommand(
   }
 
   try {
-    // Run interactive prompts
-    const config = await runPrompts(projectName, options.local);
+    // Run interactive prompts (or defaults in headless / --yes mode)
+    const config = await runPrompts(projectName, options.local, { yes: options.yes });
 
     // Resolve the UI provider from flag → project config → global config →
     // `none`. A saved preference is stated, never asked about again: someone

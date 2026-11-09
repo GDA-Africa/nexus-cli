@@ -4,9 +4,11 @@
  * Runs all prompts in order and assembles the final NexusConfig.
  */
 
+import path from 'node:path';
+
 import { input } from '@inquirer/prompts';
 
-import type { NexusConfig } from '../types/config.js';
+import { DEFAULT_PERSONA, type NexusConfig } from '../types/config.js';
 import { detectPackageManager } from '../utils/package-manager.js';
 import { validateProjectName, toSlug, toDisplayName } from '../utils/validator.js';
 
@@ -26,8 +28,49 @@ import { promptSkillConfig } from './skill-config.js';
  *
  * @param initialName - Optional project name passed via CLI argument
  * @param localOnly - Optional flag to set local-only mode (skip prompt)
+ * @param options - Optional execution flags (e.g. `yes` for headless defaults)
  */
-export async function runPrompts(initialName?: string, localOnly?: boolean): Promise<NexusConfig> {
+export async function runPrompts(
+  initialName?: string,
+  localOnly?: boolean,
+  options?: { yes?: boolean },
+): Promise<NexusConfig> {
+  const isHeadless = Boolean(options?.yes) || !process.stdin.isTTY;
+
+  if (isHeadless) {
+    let rawName = initialName;
+    if (!rawName) {
+      const cwdBase = path.basename(process.cwd());
+      rawName = validateProjectName(cwdBase).valid ? cwdBase : 'My Nexus App';
+    } else {
+      const validation = validateProjectName(rawName);
+      if (!validation.valid) {
+        throw new Error(validation.message ?? 'Invalid project name.');
+      }
+    }
+
+    const projectName = toSlug(rawName);
+    const displayName = toDisplayName(rawName);
+
+    return {
+      projectName,
+      displayName,
+      projectType: 'web',
+      dataStrategy: 'cloud-first',
+      appPatterns: [],
+      frontendFramework: 'nextjs',
+      backendStrategy: 'integrated',
+      backendFramework: 'none',
+      testFramework: 'vitest',
+      packageManager: detectPackageManager(),
+      git: true,
+      installDeps: false,
+      persona: DEFAULT_PERSONA,
+      localOnly,
+      enableSkills: true,
+    };
+  }
+
   // 1. Project name (free-text)
   let rawName: string;
   if (!initialName) {

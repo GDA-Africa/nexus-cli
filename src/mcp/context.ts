@@ -8,7 +8,7 @@
 
 import path from 'node:path';
 
-import { getNexusDir } from '../utils/brain.js';
+import { getNexusDir, type GetNexusDirOptions } from '../utils/brain.js';
 
 /** Error type surfaced to MCP clients as a tool error (isError: true). */
 export class McpToolError extends Error {
@@ -35,8 +35,11 @@ export interface BrainContext {
  * Locate the brain starting from a given directory (defaults to cwd).
  * Throws McpToolError when no .nexus/ directory exists.
  */
-export function resolveBrainContext(startDir: string = process.cwd()): BrainContext {
-  const nexusDir = getNexusDir(startDir);
+export function resolveBrainContext(
+  startDir: string = process.cwd(),
+  options?: GetNexusDirOptions,
+): BrainContext {
+  const nexusDir = getNexusDir(startDir, options);
 
   if (!nexusDir) {
     throw new McpToolError(

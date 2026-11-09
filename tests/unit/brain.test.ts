@@ -52,6 +52,39 @@ describe('brain.ts', () => {
       const foundPath = getNexusDir(tmpDir);
       expect(foundPath).toBeNull();
     });
+
+    it('should stop at stopAtDir and never climb into parent .nexus', async () => {
+      const parentNexus = path.join(tmpDir, '.nexus');
+      await fs.ensureDir(parentNexus);
+
+      const childProject = path.join(tmpDir, 'packages', 'child-app');
+      const childSrc = path.join(childProject, 'src');
+      await fs.ensureDir(childSrc);
+
+      // Unbounded climbs up to parentNexus
+      expect(getNexusDir(childSrc)).toBe(parentNexus);
+
+      // Bounded at childProject stops and returns null
+      expect(getNexusDir(childSrc, { stopAtDir: childProject })).toBeNull();
+      expect(getNexusDir(childProject, { stopAtDir: childProject })).toBeNull();
+
+      // Once childProject has its own .nexus, bounded search finds it
+      const childNexus = path.join(childProject, '.nexus');
+      await fs.ensureDir(childNexus);
+      expect(getNexusDir(childSrc, { stopAtDir: childProject })).toBe(childNexus);
+    });
+
+    it('should stop at .git boundary when stopAtGitRoot is true', async () => {
+      const parentNexus = path.join(tmpDir, '.nexus');
+      await fs.ensureDir(parentNexus);
+
+      const subRepo = path.join(tmpDir, 'sub-repo');
+      await fs.ensureDir(path.join(subRepo, '.git'));
+      const subSrc = path.join(subRepo, 'src');
+      await fs.ensureDir(subSrc);
+
+      expect(getNexusDir(subSrc, { stopAtGitRoot: true })).toBeNull();
+    });
   });
 
   describe('computeBrainHash', () => {

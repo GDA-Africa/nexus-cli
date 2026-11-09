@@ -24,15 +24,20 @@ import { logger } from '../utils/logger.js';
 import { detectProject } from '../utils/project-detector.js';
 import { version } from '../version.js';
 
+export interface AdoptOptions {
+  force?: boolean;
+  yes?: boolean;
+}
+
 /**
  * Handler for `nexus adopt [path]`.
  *
  * @param targetPath - Optional path to the project to adopt (defaults to cwd)
- * @param options    - Command options (--force to skip project detection)
+ * @param options    - Command options (--force to skip project detection, --yes for headless defaults)
  */
 export async function adoptCommand(
   targetPath?: string,
-  options: { force?: boolean } = {},
+  options: AdoptOptions = {},
 ): Promise<void> {
   logger.banner(version);
 
@@ -40,36 +45,23 @@ export async function adoptCommand(
     ? path.resolve(process.cwd(), targetPath)
     : process.cwd();
 
-  // Detect the existing project (skip if --force)
-  const projectInfo = options.force
-    ? {
-        detected: true,
-        signals: {
-          hasPackageJson: false,
-          hasGit: false,
-          hasSrc: false,
-          hasTsConfig: false,
-          hasNodeModules: false,
-          hasGoMod: false,
-          hasCargoToml: false,
-          hasPyProjectToml: false,
-          hasFirebaseJson: false,
-          hasPomXml: false,
-          hasBuildGradle: false,
-          isInsideMonorepo: false,
-          monorepoRoot: null,
-        },
-        name: null,
-        description: null,
-        framework: null,
-        testFramework: null,
-        packageManager: null,
-        hasNexus: false,
-        dependencies: [],
-      }
-    : await detectProject(targetDir);
+  const isHeadless = Boolean(options.yes) || !process.stdin.isTTY;
+  const allowEmptyDir = Boolean(options.force) || Boolean(options.yes) || isHeadless;
 
-  if (!projectInfo.detected && !options.force) {
+  // Detect the existing project, falling back to default metadata when forced or headless
+  const detectedInfo = await detectProject(targetDir);
+  const projectInfo =
+    !detectedInfo.detected && allowEmptyDir
+      ? {
+          ...detectedInfo,
+          detected: true,
+          name: detectedInfo.name ?? path.basename(targetDir),
+          framework: detectedInfo.framework ?? 'unknown',
+          packageManager: detectedInfo.packageManager ?? 'npm',
+        }
+      : detectedInfo;
+
+  if (!projectInfo.detected && !allowEmptyDir) {
     logger.error('No existing project detected in this directory.');
     logger.newline();
     logger.info('NEXUS adopt works with:');
@@ -110,8 +102,8 @@ export async function adoptCommand(
   logger.info(`Detected package manager: ${pm}`);
   logger.newline();
 
-  // Run pre-adoption interview
-  const adoptionContext = await promptAdoption(projectInfo);
+  // Run pre-adoption interview (or defaults in headless / --yes mode)
+  const adoptionContext = await promptAdoption(projectInfo, { yes: isHeadless });
 
   try {
     await adoptProject(targetDir, projectInfo, adoptionContext);

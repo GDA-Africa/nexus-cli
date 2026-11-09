@@ -21,8 +21,8 @@ export interface AppendProgressResult {
   entry: string;
 }
 
-const PROGRESS_HEADING = /^## .+Progress Log/i;
-const SECTION_BOUNDARY = /^#{1,2}\\s/; // Matches ## or #, with space
+const PROGRESS_HEADING = /^## (?:.+)?Progress Log/i;
+const SECTION_BOUNDARY = /^#{1,2}\s/; // Matches ## or #, with space
 
 /**
  * Appends a formatted entry to the Progress Log section of docs/index.md.
