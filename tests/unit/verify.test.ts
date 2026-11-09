@@ -7,8 +7,10 @@ import { planDoneCommand, planNewCommand, planVerifyCommand } from '../../src/co
 import { D11_unverified_done } from '../../src/utils/doctor/checks/D11.js';
 import type { DoctorContext } from '../../src/utils/doctor/types.js';
 import {
+  computeVerificationCoverage,
   formatEvidenceBlock,
   generateDefaultVerifyManifest,
+  inferCheckTier,
   loadVerifyManifest,
   parseEvidenceBlock,
   saveVerifyManifest,
@@ -303,6 +305,28 @@ describe('Provable Done — Verify Manifest & Evidence', () => {
 
       expect(findings).toHaveLength(1);
       expect(findings[0]?.severity).toBe('error');
+    });
+  });
+
+  describe('Verification tier inference & coverage ledger', () => {
+    it('infers verification tiers from check command heuristics and explicit overrides', () => {
+      expect(inferCheckTier({ id: 'types', run: 'npx tsc --noEmit' })).toBe('static');
+      expect(inferCheckTier({ id: 'tests', run: 'vitest run' })).toBe('unit-mocked');
+      expect(inferCheckTier({ id: 'db', run: 'wrangler d1 migrations apply DB --local' })).toBe('integration-db');
+      expect(inferCheckTier({ id: 'e2e', run: 'npx playwright test' })).toBe('ui-render');
+      expect(inferCheckTier({ id: 'custom', run: 'echo ok', tier: 'live-provider' })).toBe('live-provider');
+    });
+
+    it('computes verified_tiers and not_verified capabilities honestly', () => {
+      const coverage = computeVerificationCoverage([
+        { id: 'types', run: 'tsc --noEmit', exit: 0, duration_ms: 40 },
+        { id: 'tests', run: 'vitest run', exit: 0, duration_ms: 100 },
+      ]);
+      expect(coverage.verified_tiers).toEqual(['static', 'unit-mocked']);
+      expect(coverage.not_verified).toContain('runtime-server (local dev server / wrangler dev boot)');
+      expect(coverage.not_verified).toContain('integration-db (database migrations applied)');
+      expect(coverage.not_verified).toContain('ui-render (browser route load / e2e)');
+      expect(coverage.not_verified).toContain('live-provider (live AI/external API call)');
     });
   });
 });

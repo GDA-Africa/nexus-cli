@@ -25,6 +25,7 @@ import {
 } from '../utils/skills/gate.js';
 import { toSlug } from '../utils/validator.js';
 import {
+  computeVerificationCoverage,
   formatEvidenceBlock,
   generateDefaultVerifyManifest,
   loadVerifyManifest,
@@ -231,11 +232,14 @@ export async function planVerifyCommand(
     }
   }
 
+  const coverage = computeVerificationCoverage(checkResults);
   const evidenceBlock: VerifyEvidenceBlock = {
     verified_at: new Date().toISOString(),
     brain_hash: brainHash,
     wake_token: wakeToken,
     checks: checkResults,
+    verified_tiers: coverage.verified_tiers,
+    not_verified: coverage.not_verified,
     ...(options.waiver ? { waiver: options.waiver } : {}),
   };
 

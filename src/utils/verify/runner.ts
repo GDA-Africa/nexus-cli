@@ -2,9 +2,73 @@ import crypto from 'node:crypto';
 
 import { execa } from 'execa';
 
-import type { CheckResult, VerifyCheck, VerifyEvidenceBlock, VerifyManifest } from './types.js';
+import type {
+  CheckResult,
+  VerifyCheck,
+  VerifyEvidenceBlock,
+  VerifyManifest,
+  VerifyTier,
+} from './types.js';
 
 const DEFAULT_CHECK_TIMEOUT_MS = 60000;
+
+export const STANDARD_RUNTIME_CAPABILITIES: ReadonlyArray<{ tier: VerifyTier; label: string }> = [
+  { tier: 'runtime-server', label: 'runtime-server (local dev server / wrangler dev boot)' },
+  { tier: 'integration-db', label: 'integration-db (database migrations applied)' },
+  { tier: 'ui-render', label: 'ui-render (browser route load / e2e)' },
+  { tier: 'live-provider', label: 'live-provider (live AI/external API call)' },
+];
+
+/**
+ * Infer a verification tier from an explicit tier tag or check command heuristics.
+ */
+export function inferCheckTier(check: Pick<VerifyCheck, 'id' | 'run' | 'tier'>): VerifyTier {
+  if (check.tier) return check.tier;
+  const text = `${check.id} ${check.run}`.toLowerCase();
+
+  if (/\b(playwright|cypress|puppeteer|e2e|webdriver)\b/.test(text)) {
+    return 'ui-render';
+  }
+  if (/\b(wrangler\s+d1|migrate|migrations|prisma\s+migrate|drizzle-kit)\b/.test(text)) {
+    return 'integration-db';
+  }
+  if (/\b(wrangler\s+dev|next\s+start|curl\s+|localhost:|127\.0\.0\.1)\b/.test(text)) {
+    return 'runtime-server';
+  }
+  if (/\b(deploy|wrangler\s+deploy|vercel\s+deploy)\b/.test(text)) {
+    return 'deployment';
+  }
+  if (/\b(ollama|live-provider|openai|anthropic)\b/.test(text)) {
+    return 'live-provider';
+  }
+  if (/\b(vitest|jest|mocha|pytest|cargo\s+test|go\s+test|npm\s+test|npm\s+run\s+test)\b/.test(text)) {
+    return 'unit-mocked';
+  }
+  if (/\b(tsc|eslint|lint|type-check|typecheck|prettier|oxlint)\b/.test(text)) {
+    return 'static';
+  }
+  return 'static';
+}
+
+/**
+ * Compute which verification tiers passed and which standard runtime capabilities remain unverified.
+ */
+export function computeVerificationCoverage(checks: CheckResult[]): {
+  verified_tiers: VerifyTier[];
+  not_verified: string[];
+} {
+  const verifiedSet = new Set<VerifyTier>();
+  for (const check of checks) {
+    if (check.exit === 0) {
+      verifiedSet.add(check.tier ?? inferCheckTier(check));
+    }
+  }
+  const verified_tiers = Array.from(verifiedSet);
+  const not_verified = STANDARD_RUNTIME_CAPABILITIES.filter((cap) => !verifiedSet.has(cap.tier)).map(
+    (cap) => cap.label,
+  );
+  return { verified_tiers, not_verified };
+}
 
 /**
  * Execute a single verification check with execa.
@@ -39,6 +103,7 @@ export async function executeCheck(
   const output_sha256 = crypto.createHash('sha256').update(combined).digest('hex');
 
   const summary = extractCheckSummary(check.id, combined, exit);
+  const tier = inferCheckTier(check);
 
   return {
     id: check.id,
@@ -47,6 +112,7 @@ export async function executeCheck(
     duration_ms,
     output_sha256,
     summary,
+    tier,
   };
 }
 
