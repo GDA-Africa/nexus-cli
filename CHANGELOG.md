@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.5] - 2026-12-18
+
+### 🔄 `nexus update` updates the harness
+
+- **Harness step**: after updating the CLI, `nexus update` checks the installed `@nexus-framework/harness` and installs the latest npm release when one is newer. Previously it only updated the CLI, so the harness stayed on whatever version was installed.
+- **Linked installs are left alone**: when the global harness is an `npm link` to a source checkout, `nexus update` warns and skips it instead of installing over the link. Such a link reports its checkout's `package.json` version whatever was last built, which could hide an available update.
+- **Clearer messages**: a missing harness points to `nexus harness`, and an unreachable registry prints the manual install command. The "Opening harness with current version" fallback now only appears when launching the harness.
+
 ## [2.0.4] - 2026-11-09
 
 **NEXUS 2.0.4: Autonomous Hardening, Headless-Safe Scaffolding, 23 MCP Brain Tools, and Verification Coverage Tiers.**
