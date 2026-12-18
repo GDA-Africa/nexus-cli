@@ -371,6 +371,8 @@ Result: a project brain that not only records state but detects drift, tracks wo
 - 2026-06-17 — ✅ Completed plan `fix-agent-handoff-orchestration`: Fix: agent handoff chain is prose, not a runnable orchestration
 - 2026-05-02 — ✅ Completed plan `bootstrap-v1-brain-by-hand`: hand-crafted `.nexus/plans/`, `.nexus/state/`, the Vital Signs block, and the knowledge summary shape for this repo before the v1.0 generator existed — the reference artifact M1–M4 built toward. No test suite applies (see the plan's Evidence section for the waiver).
 - 2026-12-18 — ✅ nexus update now also updates an installed @nexus-framework/harness (updateHarness in src/commands/update.ts); skips npm-linked harness installs with a warning; failed-install fallback message moved to nexus harness. +9 unit tests (905 total).
+- 2026-12-18 — ✅ nexus -v now prints CLI and harness versions on two lines (formatVersionText/readGlobalHarness in bin-handoff.ts, linked harness shows its target); nexus adopt accepts -f as short for --force. 910 tests.
+
 
 
 ## ⏭️ What's Next

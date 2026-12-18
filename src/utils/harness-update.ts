@@ -15,7 +15,7 @@ import { execa } from 'execa';
 import fs from 'fs-extra';
 
 import { isInteractiveEnvironment } from './auto-invoke-config.js';
-import { compareVersions } from './bin-handoff.js';
+import { compareVersions, findGlobalHarnessRoot } from './bin-handoff.js';
 import { logger } from './logger.js';
 import { detectInstallCommand } from './update-check.js';
 
@@ -97,13 +97,9 @@ export async function detectInstalledHarnessVersion(
  */
 export function resolveGlobalHarnessDir(
   cliRoot: string = path.resolve(fileURLToPath(import.meta.url), '../../..'),
+  platform: NodeJS.Platform = process.platform,
 ): string | null {
-  const scope = path.dirname(cliRoot);
-  const nodeModules = path.dirname(scope);
-  if (path.basename(scope) !== '@nexus-framework' || path.basename(nodeModules) !== 'node_modules') {
-    return null;
-  }
-  return path.join(nodeModules, '@nexus-framework', 'harness');
+  return findGlobalHarnessRoot(cliRoot, platform) ?? null;
 }
 
 /**

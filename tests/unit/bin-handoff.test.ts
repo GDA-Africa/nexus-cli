@@ -6,7 +6,15 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +25,8 @@ import {
   compareVersions,
   DELEGATION_ENV,
   findHarnessBundledCli,
+  formatVersionText,
+  readGlobalHarness,
   readInstalledCli,
   resolveNexusHandoff,
 } from '../../src/utils/bin-handoff.js';
@@ -70,6 +80,49 @@ function globalPrefix(
   if (bundled !== undefined) writeCli(bundledRoot, bundled);
   return { cliRoot, bundledRoot };
 }
+
+function writeHarness(root: string, version: string): void {
+  write(path.join(root, 'package.json'), JSON.stringify({ name: '@nexus-framework/harness', version }));
+}
+
+describe('readGlobalHarness', () => {
+  it('reads the harness installed next to a global CLI', () => {
+    const { cliRoot } = globalPrefix('2.0.5', undefined);
+    writeHarness(path.join(cliRoot, '..', 'harness'), '1.2.0');
+    expect(readGlobalHarness(cliRoot, 'linux')).toEqual({ version: '1.2.0' });
+  });
+
+  it('reports where a linked harness points', () => {
+    const { cliRoot } = globalPrefix('2.0.5', undefined);
+    const checkout = path.join(fixture(), 'apps', 'nexus-harness');
+    writeHarness(checkout, '1.2.1');
+    symlinkSync(checkout, path.join(cliRoot, '..', 'harness'));
+    expect(readGlobalHarness(cliRoot, 'linux')).toEqual({ version: '1.2.1', linkedTo: checkout });
+  });
+
+  it('finds nothing when the harness is missing or the CLI is not global', () => {
+    const { cliRoot } = globalPrefix('2.0.5', undefined);
+    expect(readGlobalHarness(cliRoot, 'linux')).toBeUndefined();
+    const local = path.join(fixture(), 'nexus-cli');
+    writeCli(local, '2.0.5');
+    expect(readGlobalHarness(local, 'linux')).toBeUndefined();
+  });
+});
+
+describe('formatVersionText', () => {
+  it('prints the CLI and harness versions on separate lines', () => {
+    expect(formatVersionText({ cli: '2.0.5', harness: { version: '1.2.0' } })).toBe(
+      'nexus cli      2.0.5\nnexus harness  1.2.0',
+    );
+  });
+
+  it('says when the harness is missing or linked', () => {
+    expect(formatVersionText({ cli: '2.0.5' })).toBe('nexus cli      2.0.5\nnexus harness  not installed');
+    expect(
+      formatVersionText({ cli: '2.0.5', harness: { version: '1.2.1', linkedTo: '/src/harness' } }),
+    ).toBe('nexus cli      2.0.5\nnexus harness  1.2.1 (linked to /src/harness)');
+  });
+});
 
 describe('compareVersions', () => {
   it.each([
@@ -141,11 +194,12 @@ describe('resolveNexusHandoff', () => {
 
   it('names the answering install on --version', () => {
     const { cliRoot } = globalPrefix('2.0.0', '2.1.0');
+    writeHarness(path.join(cliRoot, '..', 'harness'), '1.3.0');
     expect(
       resolveNexusHandoff({ cliRoot, argv: ['--version'], env: {}, platform: 'linux' }),
     ).toEqual({
       kind: 'version',
-      text: '2.1.0 (via @nexus-framework/harness)',
+      text: 'nexus cli      2.1.0 (bundled with @nexus-framework/harness)\nnexus harness  1.3.0',
     });
     expect(resolveNexusHandoff({ cliRoot, argv: ['-v'], env: {}, platform: 'linux' }).kind).toBe(
       'version',

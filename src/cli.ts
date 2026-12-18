@@ -6,6 +6,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { select } from '@inquirer/prompts';
 import { Command } from 'commander';
@@ -64,6 +65,7 @@ import {
   shouldSkipAutoInvoke,
   type AutoInvokeConfig,
 } from './utils/auto-invoke-config.js';
+import { formatVersionText, readGlobalHarness } from './utils/bin-handoff.js';
 import { detectBrainNeeds, type BrainDetectionResult } from './utils/brain-detector.js';
 import { getNexusDir } from './utils/brain.js';
 import { buildDoctorContext } from './utils/doctor/context.js';
@@ -77,7 +79,10 @@ const program = new Command();
 program
   .name('nexus')
   .description('NEXUS CLI — AI-Native Project Scaffolding for the Modern Era')
-  .version(version, '-v, --version')
+  .version(
+    formatVersionText({ cli: version, harness: readGlobalHarness(fileURLToPath(new URL('..', import.meta.url))) }),
+    '-v, --version',
+  )
   .option('--brain-check', 'Run interactive brain-check flow before command execution')
   .option('--no-brain-check', 'Disable auto-invoke checks for this command run');
 
@@ -108,7 +113,7 @@ program
 program
   .command('adopt [path]')
   .description('Add NEXUS docs & AI config to an existing project (no scaffolding)')
-  .option('--force', 'Force adoption even if no project is detected')
+  .option('-f, --force', 'Force adoption even if no project is detected')
   .option('-y, --yes', 'Skip interactive prompts and use sensible defaults')
   .action(async (targetPath: string | undefined, options: { force?: boolean; yes?: boolean }) => {
     await adoptCommand(targetPath, options);
