@@ -5,19 +5,36 @@
  *
  * Checks npm for the latest @nexus-framework/cli, shows what's new,
  * and runs the correct package-manager install command automatically
- * so the user never has to remember the full install command.
+ * so the user never has to remember the full install command. Then does
+ * the same for an installed @nexus-framework/harness.
  */
 
 import { execSync } from 'node:child_process';
 
 import boxen from 'boxen';
 import chalk from 'chalk';
+import fs from 'fs-extra';
 
+import {
+  checkForHarnessUpdate,
+  detectInstalledHarnessVersion,
+  downloadHarnessUpdate,
+  HARNESS_NPM_PACKAGE,
+  isLinkedHarnessInstall,
+  resolveGlobalHarnessDir,
+  type HarnessUpdateInfo,
+} from '../utils/harness-update.js';
 import { logger } from '../utils/logger.js';
 import { checkForUpdate, getReleaseHighlights } from '../utils/update-check.js';
 import { version as currentVersion } from '../version.js';
 
 export async function updateCommand(): Promise<void> {
+  await updateCli();
+  logger.newline();
+  await updateHarness();
+}
+
+async function updateCli(): Promise<void> {
   logger.nexus('Checking npm registry for NEXUS CLI updates …');
   logger.newline();
 
@@ -128,6 +145,68 @@ export async function updateCommand(): Promise<void> {
     logger.info('  pnpm add -g @nexus-framework/cli');
     logger.newline();
   }
+}
+
+export type HarnessUpdateOutcome = 'not-installed' | 'linked' | 'offline' | 'up-to-date' | 'updated' | 'failed';
+
+export interface UpdateHarnessOptions {
+  projectRoot?: string;
+  globalHarnessDir?: string | null;
+  detectVersion?: (projectRoot: string) => Promise<string | null>;
+  checkUpdate?: (current: string | null) => Promise<HarnessUpdateInfo | null>;
+  download?: (installCmd: string) => Promise<boolean>;
+}
+
+/**
+ * Update an installed `@nexus-framework/harness` to the latest npm release.
+ *
+ * Skips, with a message, when the harness is not installed (`nexus harness`
+ * offers the first install) or is an `npm link` to a source checkout, where
+ * the version in `package.json` says nothing about what was last built and
+ * a registry install would replace the developer's link.
+ */
+export async function updateHarness(options: UpdateHarnessOptions = {}): Promise<HarnessUpdateOutcome> {
+  const projectRoot = options.projectRoot ?? process.cwd();
+  const globalDir = options.globalHarnessDir === undefined ? resolveGlobalHarnessDir() : options.globalHarnessDir;
+
+  logger.nexus('Checking npm registry for NEXUS Harness updates …');
+
+  if (await isLinkedHarnessInstall(globalDir)) {
+    const target = globalDir ? await fs.realpath(globalDir).catch(() => globalDir) : '';
+    logger.warn(`NEXUS Harness is linked to a local checkout (${target}), so it was not updated.`);
+    logger.info(`Rebuild that checkout, or switch to the npm release: npm uninstall -g ${HARNESS_NPM_PACKAGE} && npm install -g ${HARNESS_NPM_PACKAGE}`);
+    return 'linked';
+  }
+
+  const detect = options.detectVersion ?? ((root: string) => detectInstalledHarnessVersion(root));
+  const current = await detect(projectRoot);
+  if (!current) {
+    logger.info(`NEXUS Harness is not installed. Run ${chalk.cyan('nexus harness')} to install it.`);
+    return 'not-installed';
+  }
+
+  const check = options.checkUpdate ?? ((v: string | null) => checkForHarnessUpdate(v, 8000));
+  const info = await check(current);
+  if (info === null) {
+    logger.warn('Could not reach the npm registry to check NEXUS Harness.');
+    logger.info(`Manual update:  npm install -g ${HARNESS_NPM_PACKAGE}`);
+    return 'offline';
+  }
+
+  if (!info.hasUpdate) {
+    logger.success(`NEXUS Harness is up to date: v${current}`);
+    return 'up-to-date';
+  }
+
+  logger.info(`NEXUS Harness update available: v${current} → v${info.latest}`);
+  const download = options.download ?? ((cmd: string) => downloadHarnessUpdate(cmd));
+  const ok = await download(info.installCmd);
+  if (!ok) {
+    logger.info(`Run this manually:  ${info.installCmd}`);
+    return 'failed';
+  }
+  logger.success(`NEXUS Harness updated to v${info.latest} ✨`);
+  return 'updated';
 }
 
 /**

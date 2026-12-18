@@ -72,11 +72,9 @@ export async function detectInstalledHarnessVersion(
 
   // 3. Global node_modules layout (sibling of @nexus-framework/cli)
   try {
-    const cliRoot = path.resolve(fileURLToPath(import.meta.url), '../../..');
-    const scope = path.dirname(cliRoot);
-    const nodeModules = path.dirname(scope);
-    if (path.basename(scope) === '@nexus-framework' && path.basename(nodeModules) === 'node_modules') {
-      const globalPkgPath = path.join(nodeModules, '@nexus-framework', 'harness', 'package.json');
+    const globalDir = resolveGlobalHarnessDir();
+    if (globalDir) {
+      const globalPkgPath = path.join(globalDir, 'package.json');
       if (await fs.pathExists(globalPkgPath)) {
         const pkg = (await fs.readJson(globalPkgPath)) as { version?: unknown };
         if (typeof pkg.version === 'string') {
@@ -89,6 +87,39 @@ export async function detectInstalledHarnessVersion(
   }
 
   return null;
+}
+
+/**
+ * Where a global `@nexus-framework/harness` would live: the sibling of this
+ * CLI inside the same global `node_modules/@nexus-framework` scope. Returns
+ * `null` when the CLI is not running from a global layout (e.g. `npx`, a
+ * project-local install, or a source checkout).
+ */
+export function resolveGlobalHarnessDir(
+  cliRoot: string = path.resolve(fileURLToPath(import.meta.url), '../../..'),
+): string | null {
+  const scope = path.dirname(cliRoot);
+  const nodeModules = path.dirname(scope);
+  if (path.basename(scope) !== '@nexus-framework' || path.basename(nodeModules) !== 'node_modules') {
+    return null;
+  }
+  return path.join(nodeModules, '@nexus-framework', 'harness');
+}
+
+/**
+ * True when the harness at `dir` is a symlink (an `npm link` to a source
+ * checkout). Such an install reports whatever version its local
+ * `package.json` says, regardless of what was last built, and a registry
+ * install would silently replace the developer's link, so updates skip it.
+ */
+export async function isLinkedHarnessInstall(dir: string | null): Promise<boolean> {
+  if (!dir) return false;
+  try {
+    const stat = await fs.lstat(dir);
+    return stat.isSymbolicLink();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -218,7 +249,6 @@ export async function downloadHarnessUpdate(
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     logger.warn(`Failed to download harness update: ${message}`);
-    logger.info('Opening harness with current version...');
     return false;
   }
 }

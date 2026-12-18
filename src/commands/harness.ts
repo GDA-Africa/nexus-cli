@@ -362,6 +362,8 @@ export async function runHarnessLauncher(options: HarnessLauncherCliOptions = {}
         const success = await installFn(updateInfo.installCmd);
         if (success) {
           resolvedBin = await resolveHarnessBin(projectRoot);
+        } else {
+          logger.info('Opening harness with current version...');
         }
       }
     }
