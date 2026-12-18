@@ -31,6 +31,7 @@ export interface UpdateInfo {
 // The check walks from the target version downward to find the best match.
 
 const RELEASE_HEADLINES: Record<string, string> = {
+  '2.0.6': '🏷️ nexus -v shows the CLI and harness versions, and nexus adopt -f works',
   '2.0.5': '🔄 nexus update now updates the installed Nexus Harness too',
   '2.0.4': '🛡️ Headless-safe init/adopt (--yes), workspace root-binding protection, 23 MCP brain tools, and Provable Done verification tiers',
   '2.0.3': '🛠️ Terminal agent driver alignment (--profile headless) and interactive task prompting',

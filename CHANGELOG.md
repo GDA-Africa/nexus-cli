@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.6] - 2026-12-18
+
+### 🏷️ Versions and adopt
+
+- **`nexus -v` shows both versions**: one line for the CLI and one for the global harness, saying when the harness is not installed or is linked to a source checkout. A run answered by the harness-bundled CLI says so.
+- **`nexus adopt -f`**: `-f` is now short for `--force`.
+
 ## [2.0.5] - 2026-12-18
 
 ### 🔄 `nexus update` updates the harness
